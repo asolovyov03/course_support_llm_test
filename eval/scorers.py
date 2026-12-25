@@ -128,8 +128,8 @@ def score(case: dict, turns: list[dict]) -> list[str]:
     if len(turns) != len(case["turns"]):
         return ["incomplete"]
     errors = []
-    for i, turn in enumerate(turns):
-        decision = exp["first_decision"] if i == 0 and len(turns) > 1 else exp["decision"]
+    decisions = [*exp.get("before_final", []), exp["decision"]]
+    for i, (turn, decision) in enumerate(zip(turns, decisions, strict=True)):
         answer = turn["answer"]
         errors.extend(answer_errors(answer, decision, exp))
         if any(normalize(fact) in normalize(answer) for fact in exp.get("forbid_facts", [])):

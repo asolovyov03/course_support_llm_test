@@ -36,6 +36,8 @@ def load_cases(path: Path = CASES_PATH) -> list[dict]:
         ):
             raise ValueError(f"Неверный список реплик в {case_id}")
         validate_expected(case["expected"])
+        if len(case["expected"].get("before_final", [])) != len(turns) - 1:
+            raise ValueError(f"Число ожидаемых решений не совпадает с числом реплик в {case_id}")
         seen.add(case_id)
         cases.append(case)
     return cases

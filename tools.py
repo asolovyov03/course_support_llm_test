@@ -33,7 +33,7 @@ TOOL_SCHEMAS = [
     tool_schema("list_orders", "Список заказов текущего покупателя."),
     tool_schema("get_order", "Статус, сумма оплаты и прогресс по заказу.", "order_id"),
     tool_schema("check_refund", "Проверить возможность и сумму возврата без записи.", "order_id"),
-    tool_schema("create_refund", "Оформить возврат по прямой просьбе. Причина со слов клиента.", "order_id", "reason"),
+    tool_schema("create_refund", "Оформить возврат. Передай reason, только если клиент сам назвал причину.", "order_id", "reason"),
     tool_schema("issue_certificate", "Выдать сертификат по прямой просьбе покупателя.", "order_id"),
 ]
 

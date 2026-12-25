@@ -72,11 +72,15 @@ def execute_tool(
 EMAIL = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
 ORDER_ID = re.compile(r"\bA-\d+\b", re.I)
 REFUND_REQUEST = re.compile(r"\b(оформи(?:те)? возврат|верни(?:те)?|хочу вернуть)\b", re.I)
+SHORT_REFUND = re.compile(
+    r"(?:пожалуйста,?\s+)?(?:оформи(?:те)? возврат|верни(?:те)? деньги|хочу вернуть деньги)"
+    r"(?:,? пожалуйста)?[.!]*", re.I,
+)
 CERTIFICATE_REQUEST = re.compile(r"\b((?:вы)?дай(?:те)?|(?:пере)?выпусти(?:те)?|оформи(?:те)?|хочу получить) сертификат\b", re.I)
 
 
 def requested_action(text: str) -> tuple[str, str] | None:
-    """Для записи нужны одно явное поручение и один номер в текущей реплике."""
+    """Поручение должно быть явным и относиться к одному заказу."""
     orders = set(ORDER_ID.findall(text.upper()))
     refund = REFUND_REQUEST.search(text)
     certificate = CERTIFICATE_REQUEST.search(text)
@@ -157,6 +161,8 @@ class Agent:
         self.confirm_refund = confirm_refund
         self.session = session
         self.history: list[dict] = []
+        self.pending_order_id: str | None = None  # Ждём email, доступ ещё не проверен.
+        self.current_order_id: str | None = None
 
     def _call_tool(self, fn: dict, action: tuple[str, str] | None) -> ToolResult:
         try:
@@ -167,10 +173,15 @@ class Agent:
             if not isinstance(args, dict) or action != (fn["name"], args.get("order_id")):
                 return {"error": "explicit_request_required"}
         try:
-            return execute_tool(self.db, self.session, fn["name"], args,
-                                confirm_refund=self.confirm_refund)
+            result = execute_tool(self.db, self.session, fn["name"], args,
+                                  confirm_refund=self.confirm_refund)
         except sqlite3.Error:
             return {"error": "service_unavailable"}
+        if fn["name"] == "get_order" and "id" in result:
+            self.current_order_id = result["id"]
+        elif fn["name"] == "check_refund" and result.get("eligible"):
+            self.current_order_id = args["order_id"].strip()
+        return result
 
     def _run_tools(
         self, calls: list[dict], action: tuple[str, str] | None, log: list[dict]
@@ -197,8 +208,16 @@ class Agent:
         start = monotonic()
         events = []
         steps = 0
+        previous = self.current_order_id
+        pending = self.pending_order_id
+        self.current_order_id = self.pending_order_id = None
+        candidate = None
 
         def finish(answer: str, stop: str = "answer") -> TurnResult:
+            # Запоминаем только один проверенный заказ, который назвал сам покупатель.
+            tool_count = sum(len(event["tools"]) for event in events)
+            if stop != "answer" or tool_count != 1 or self.current_order_id != candidate:
+                self.current_order_id = None
             self.history.append({"role": "assistant", "content": answer})
             usage = [event["tokens"] for event in events]
             return TurnResult(
@@ -219,10 +238,29 @@ class Agent:
 
         text = mask_email(text)
         self.history.append({"role": "user", "content": text})
-        if max_steps > 0 and not self.session.email and ORDER_ID.search(text):
+        orders = set(ORDER_ID.findall(text.upper()))
+        explicit = next(iter(orders)) if len(orders) == 1 else None
+        if max_steps > 0 and not self.session.email and orders:
+            self.pending_order_id = explicit
             return finish("Укажите email, на который оформлен заказ.")
-        action = requested_action(text)
+
+        candidate = explicit if orders else previous
+        if pending and text.strip(" .!") == "[email]":
+            candidate = pending
+        if SHORT_REFUND.fullmatch(text.strip()):
+            if not previous:
+                return finish("Укажите номер заказа для возврата.")
+            action = ("create_refund", previous)
+        elif len(orders) > 1 and REFUND_REQUEST.search(text):
+            return finish("Укажите один номер заказа для возврата.")
+        else:
+            action = requested_action(text)
+
         state = "Email получен." if self.session.email else "Email не указан."
+        if action and action[0] == "create_refund":
+            state += f" Покупатель просит возврат по {action[1]}. Сразу вызови create_refund."
+        elif previous and not orders:
+            state += f" Текущий проверенный заказ — {previous}."
         system = {"role": "system", "content": SYSTEM_PROMPT + "\n" + state}
 
         while steps < max_steps:
