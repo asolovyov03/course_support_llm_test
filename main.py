@@ -20,7 +20,6 @@ def confirm_refund(order_id: str, amount: int) -> bool:
 
 
 def chat_loop(db: sqlite3.Connection, session: Session) -> None:
-    print("Учебный API. Сервер журналирует запросы.")
     print("/reset — сменить покупателя, /exit — выйти.")
     agent = Agent(db, session=session, confirm_refund=confirm_refund)
     while True:
